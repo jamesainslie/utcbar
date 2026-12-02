@@ -2,7 +2,7 @@
 
 //! A small Objective-C runtime binding.
 //!
-//! The runtime, Foundation and AppKit are opened with dlopen at startup rather
+//! The runtime, Foundation, AppKit and ServiceManagement are opened with dlopen at startup rather
 //! than linked, so the app builds with nothing but Zig, from any host, without
 //! a macOS SDK.
 
@@ -32,11 +32,18 @@ const paths = struct {
     const objc = "/usr/lib/libobjc.A.dylib";
     const foundation = "/System/Library/Frameworks/Foundation.framework/Foundation";
     const appkit = "/System/Library/Frameworks/AppKit.framework/AppKit";
+    // For SMAppService, which manages Start at Login.
+    const service_management = "/System/Library/Frameworks/ServiceManagement.framework/ServiceManagement";
 };
 
 const Imp = *const anyopaque;
 
-var libs: struct { objc: *anyopaque, foundation: *anyopaque, appkit: *anyopaque } = undefined;
+var libs: struct {
+    objc: *anyopaque,
+    foundation: *anyopaque,
+    appkit: *anyopaque,
+    service_management: *anyopaque,
+} = undefined;
 var rt: struct {
     getClass: *const fn ([*:0]const u8) callconv(.c) ?Class,
     registerName: *const fn ([*:0]const u8) callconv(.c) Sel,
@@ -63,6 +70,7 @@ pub fn load() Error!void {
         .objc = try open(paths.objc),
         .foundation = try open(paths.foundation),
         .appkit = try open(paths.appkit),
+        .service_management = try open(paths.service_management),
     };
     const h = libs.objc;
     rt = .{

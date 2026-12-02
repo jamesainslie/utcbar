@@ -5,6 +5,7 @@
 const std = @import("std");
 const objc = @import("objc.zig");
 const clock = @import("clock.zig");
+const login = @import("login.zig");
 
 const Id = objc.Id;
 const Sel = objc.Sel;
@@ -13,6 +14,9 @@ const msg = objc.msg;
 const log = std.log.scoped(.utcbar);
 
 const show_seconds_key = "ShowSeconds";
+/// Set once UTCBar has turned Start at Login on by itself, or the user has
+/// toggled it, so a later launch leaves the user's choice alone.
+const login_item_configured_key = "LoginItemConfigured";
 
 // NSApplicationActivationPolicyAccessory: no Dock icon, no app menu.
 const activation_policy_accessory: isize = 1;
@@ -28,6 +32,7 @@ const State = struct {
     button: Id,
     date_item: Id,
     seconds_item: Id,
+    login_item: Id,
     run_loop_modes: Id,
     timer: ?Id = null,
     precision: clock.Precision,
@@ -54,6 +59,7 @@ fn setUp() !void {
         .{ .selector = "tick:", .imp = &tick, .types = "v@:@" },
         .{ .selector = "refresh:", .imp = &refresh, .types = "v@:@" },
         .{ .selector = "toggleSeconds:", .imp = &toggleSeconds, .types = "v@:@" },
+        .{ .selector = "toggleLoginItem:", .imp = &toggleLoginItem, .types = "v@:@" },
         .{ .selector = "copyTimestamp:", .imp = &copyTimestamp, .types = "v@:@" },
         .{ .selector = "menuNeedsUpdate:", .imp = &menuNeedsUpdate, .types = "v@:@" },
     });
@@ -78,6 +84,8 @@ fn setUp() !void {
     addSeparator(menu);
     const seconds_item = addItem(menu, "Show Seconds", "toggleSeconds:", "s");
     msg(void, seconds_item, "setTarget:", .{controller});
+    const login_item = addItem(menu, "Start at Login", "toggleLoginItem:", "");
+    msg(void, login_item, "setTarget:", .{controller});
     const copy_item = addItem(menu, "Copy ISO 8601 Timestamp", "copyTimestamp:", "c");
     msg(void, copy_item, "setTarget:", .{controller});
     addSeparator(menu);
@@ -93,10 +101,12 @@ fn setUp() !void {
         .button = button,
         .date_item = date_item,
         .seconds_item = seconds_item,
+        .login_item = login_item,
         .run_loop_modes = try objc.constant(.foundation, "NSRunLoopCommonModes"),
         .precision = if (show_seconds) .seconds else .minutes,
     };
     setItemState(seconds_item, show_seconds);
+    try enableLoginItemOnFirstLaunch(defaults);
 
     // Timers do not count time asleep, and the wall clock can jump, so
     // re-sync on wake and on clock changes.
@@ -194,6 +204,64 @@ fn toggleSeconds(_: Id, _: Sel, _: ?Id) callconv(.c) void {
     update();
 }
 
+fn loginService() Id {
+    const sm_app_service = objc.class("SMAppService") catch unreachable; // loaded with ServiceManagement
+    return msg(Id, sm_app_service, "mainAppService", .{});
+}
+
+fn loginStatus() login.Status {
+    return @fromBackingInt(@intCast(msg(isize, loginService(), "status", .{})));
+}
+
+/// `std.mem.span` of an NSString's UTF-8 bytes, valid while `s` is alive.
+fn utf8(s: Id) []const u8 {
+    return std.mem.span(msg([*:0]const u8, s, "UTF8String", .{}));
+}
+
+/// Register or unregister the app as a login item. Logs and returns false
+/// when ServiceManagement refuses.
+fn applyLoginAction(action: login.Action) bool {
+    var err: ?Id = null;
+    const selector: [*:0]const u8 = switch (action) {
+        .register => "registerAndReturnError:",
+        .unregister => "unregisterAndReturnError:",
+    };
+    if (objc.toBool(msg(objc.BOOL, loginService(), selector, .{&err}))) return true;
+    if (err) |e| {
+        log.err("{s} failed: {s}", .{ @tagName(action), utf8(msg(Id, e, "localizedDescription", .{})) });
+    }
+    return false;
+}
+
+fn enableLoginItemOnFirstLaunch(defaults: Id) !void {
+    const configured = objc.toBool(msg(objc.BOOL, defaults, "boolForKey:", .{objc.string(login_item_configured_key)}));
+    if (configured) return;
+
+    const bundle = msg(Id, try objc.class("NSBundle"), "mainBundle", .{});
+    const file_manager = msg(Id, try objc.class("NSFileManager"), "defaultManager", .{});
+    const home_url = msg(Id, file_manager, "homeDirectoryForCurrentUser", .{});
+    const bundle_path = utf8(msg(Id, bundle, "bundlePath", .{}));
+    const home = utf8(msg(Id, home_url, "path", .{}));
+    if (!login.shouldEnableOnLaunch(configured, bundle_path, home)) return;
+
+    // Leave the flag unset on failure so the next launch tries again.
+    if (!applyLoginAction(.register)) return;
+    msg(void, defaults, "setBool:forKey:", .{ objc.fromBool(true), objc.string(login_item_configured_key) });
+}
+
+fn toggleLoginItem(_: Id, _: Sel, _: ?Id) callconv(.c) void {
+    const action = login.toggleAction(loginStatus());
+    if (applyLoginAction(action)) {
+        const defaults = msg(Id, objc.class("NSUserDefaults") catch unreachable, "standardUserDefaults", .{});
+        msg(void, defaults, "setBool:forKey:", .{ objc.fromBool(true), objc.string(login_item_configured_key) });
+    }
+    // macOS may hold a new login item until the user allows it.
+    if (action == .register and loginStatus() == .requires_approval) {
+        const sm_app_service = objc.class("SMAppService") catch unreachable;
+        msg(void, sm_app_service, "openSystemSettingsLoginItems", .{});
+    }
+}
+
 fn copyTimestamp(_: Id, _: Sel, _: ?Id) callconv(.c) void {
     var buf: [24]u8 = undefined;
     const stamp = clock.formatIso8601(&buf, unixSeconds(now()));
@@ -206,8 +274,11 @@ fn copyTimestamp(_: Id, _: Sel, _: ?Id) callconv(.c) void {
 fn menuNeedsUpdate(_: Id, _: Sel, _: ?Id) callconv(.c) void {
     var buf: [40]u8 = undefined;
     msg(void, state.date_item, "setTitle:", .{objc.string(clock.formatDate(&buf, unixSeconds(now())))});
+    // Read the status each time: it can also change in System Settings.
+    msg(void, state.login_item, "setState:", .{@backingInt(login.menuState(loginStatus()))});
 }
 
 test {
     _ = clock;
+    _ = login;
 }

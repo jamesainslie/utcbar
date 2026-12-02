@@ -46,13 +46,16 @@ pub fn build(b: *std.Build) void {
     b.getInstallStep().dependOn(&install_exe.step);
     b.getInstallStep().dependOn(&install_plist.step);
 
-    // Formatting logic is platform independent, so test it on the host.
-    const clock_tests = b.addTest(.{
-        .root_module = b.createModule(.{
-            .root_source_file = b.path("src/clock.zig"),
-            .target = b.graph.host,
-        }),
-    });
+    // Formatting and login item logic is platform independent, so test it on
+    // the host.
     const test_step = b.step("test", "Run unit tests");
-    test_step.dependOn(&b.addRunArtifact(clock_tests).step);
+    for ([_][]const u8{ "src/clock.zig", "src/login.zig" }) |path| {
+        const tests = b.addTest(.{
+            .root_module = b.createModule(.{
+                .root_source_file = b.path(path),
+                .target = b.graph.host,
+            }),
+        });
+        test_step.dependOn(&b.addRunArtifact(tests).step);
+    }
 }
