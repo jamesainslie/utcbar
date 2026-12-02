@@ -22,12 +22,13 @@ main() {
     local notes
 
     # Lines after "## [version]" up to the next "## " heading or link
-    # reference, with surrounding blank lines trimmed.
+    # reference, without leading blank lines. Command substitution drops the
+    # trailing ones.
     notes="$(awk -v heading="## [$version]" '
         index($0, heading) == 1 { found = 1; next }
         found && (/^## / || /^\[[^]]+\]: /) { exit }
         found { print }
-    ' "$root/CHANGELOG.md" | sed -e '/./,$!d' | sed -e :a -e '/^\n*$/{$d;N;ba' -e '}')"
+    ' "$root/CHANGELOG.md" | sed -e '/./,$!d')"
 
     [[ -n "$notes" ]] || die "CHANGELOG.md has no notes for $version"
     printf '%s\n' "$notes"
