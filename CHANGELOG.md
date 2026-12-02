@@ -12,6 +12,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 - Releases are built, signed and notarized on Linux by `zig build release`, then checked on a Mac with `codesign`, `stapler` and `spctl` before the workflow publishes them. [macpack](https://github.com/yaklabco/macpack) merges the universal binary and makes the disk image. [rcodesign](https://github.com/indygreg/apple-platform-rs) signs and notarizes. `build.zig.zon` pins both.
 - `zig build package` makes an unsigned universal disk image on any host. On a Mac, `zig build verify-package` mounts it and checks it.
+- Releases are signed with the Developer ID certificate in `macos/developer-id-application.pem` and the private key from the `.p12` secret.
 - `build.zig.zon` is the only place the version is set. The build writes it into `Info.plist` and derives `CFBundleVersion` from it.
 - Classes and constants used after launch are resolved once at startup. The tick reads the clock with `clock_gettime` and formats the title without a calendar conversion.
 - `Id`, `Sel` and `Class` are distinct types, and the formatters take fixed-size buffers sized for five-digit years.

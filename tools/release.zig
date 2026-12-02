@@ -7,8 +7,8 @@
 //!     release check-version <tag> <zon-version> <CHANGELOG.md>
 //!     release notes <CHANGELOG.md> <version> <out>
 //!     release sha256 <file> <name> <out>
-//!     release sign-app <rcodesign> <in.app> <out-dir>
-//!     release sign-file <rcodesign> <in> <out>
+//!     release sign-app <rcodesign> <certificate.pem> <in.app> <out-dir>
+//!     release sign-file <rcodesign> <certificate.pem> <in> <out>
 //!     release notarize <rcodesign> <in.dmg> <out.dmg>
 //!     release verify <packaged|notarized> <dmg-or-dir> <work-dir>
 //!
@@ -31,8 +31,8 @@ const usage =
     \\  release check-version <tag> <zon-version> <CHANGELOG.md>
     \\  release notes <CHANGELOG.md> <version> <out>
     \\  release sha256 <file> <name> <out>
-    \\  release sign-app <rcodesign> <in.app> <out-dir>
-    \\  release sign-file <rcodesign> <in> <out>
+    \\  release sign-app <rcodesign> <certificate.pem> <in.app> <out-dir>
+    \\  release sign-file <rcodesign> <certificate.pem> <in> <out>
     \\  release notarize <rcodesign> <in.dmg> <out.dmg>
     \\  release verify <packaged|notarized> <dmg-or-dir> <work-dir>
     \\
@@ -52,8 +52,11 @@ pub fn main(init: std.process.Init) !u8 {
 
     const Command = enum { plist, @"check-version", notes, sha256, @"sign-app", @"sign-file", notarize, verify };
     const which = std.meta.stringToEnum(Command, command) orelse return usageError();
-    // Every command takes three arguments.
-    if (rest.len != 3) return usageError();
+    const arity: usize = switch (which) {
+        .@"sign-app", .@"sign-file" => 4,
+        else => 3,
+    };
+    if (rest.len != arity) return usageError();
 
     const ctx: Context = .{ .io = io, .arena = arena, .env = init.environ_map };
     const result = switch (which) {
@@ -61,8 +64,8 @@ pub fn main(init: std.process.Init) !u8 {
         .@"check-version" => ctx.checkVersion(rest[0], rest[1], rest[2]),
         .notes => ctx.notes(rest[0], rest[1], rest[2]),
         .sha256 => ctx.sha256(rest[0], rest[1], rest[2]),
-        .@"sign-app" => ctx.signApp(rest[0], rest[1], rest[2]),
-        .@"sign-file" => ctx.signFile(rest[0], rest[1], rest[2]),
+        .@"sign-app" => ctx.signApp(rest[0], rest[1], rest[2], rest[3]),
+        .@"sign-file" => ctx.signFile(rest[0], rest[1], rest[2], rest[3]),
         .notarize => ctx.notarize(rest[0], rest[1], rest[2]),
         .verify => ctx.verify(rest[0], rest[1], rest[2]),
     };
@@ -258,21 +261,35 @@ const Context = struct {
         return value;
     }
 
-    /// Write the Developer ID certificate and its password where rcodesign
-    /// can read them, and return its signing arguments.
-    fn signingArgs(ctx: Context, secrets: Secrets) ![]const []const u8 {
+    /// rcodesign arguments for signing as the Developer ID: the public
+    /// certificate first, then the private key from the .p12, which is
+    /// written with its password where rcodesign can read them.
+    ///
+    /// rcodesign signs with the first certificate it is given. From a .p12
+    /// it keeps only the last certificate inside, which in an export that
+    /// includes the chain is Apple's intermediate CA rather than the
+    /// Developer ID certificate. Passing the certificate as PEM, ahead of
+    /// the .p12, makes it the signing certificate whatever the .p12 holds.
+    fn signingArgs(ctx: Context, secrets: Secrets, certificate: []const u8) ![]const []const u8 {
         const p12_base64 = try ctx.secret("DEVELOPER_ID_P12_BASE64");
         const password = try ctx.secret("DEVELOPER_ID_P12_PASSWORD");
+        const pem = try ctx.read(certificate);
+        if (std.mem.count(u8, pem, "-----BEGIN CERTIFICATE-----") != 1 or std.mem.indexOf(u8, pem, "PRIVATE KEY") != null)
+            return fail("{s} must hold exactly one certificate and no key", .{certificate});
         const decoder = std.base64.standard.decoderWithIgnore(" \t\r\n");
         const p12 = try ctx.arena.alloc(u8, p12_base64.len);
         const p12_len = decoder.decode(p12, p12_base64) catch
             return fail("DEVELOPER_ID_P12_BASE64 is not valid base64", .{});
         const p12_path = try secrets.write(ctx, "developer-id.p12", p12[0..p12_len]);
         const password_path = try secrets.write(ctx, "developer-id.password", password);
-        return ctx.arena.dupe([]const u8, &.{ "--p12-file", p12_path, "--p12-password-file", password_path });
+        return ctx.arena.dupe([]const u8, &.{
+            "--pem-file",          certificate,
+            "--p12-file",          p12_path,
+            "--p12-password-file", password_path,
+        });
     }
 
-    fn signApp(ctx: Context, rcodesign: []const u8, app: []const u8, out_dir: []const u8) !void {
+    fn signApp(ctx: Context, rcodesign: []const u8, certificate: []const u8, app: []const u8, out_dir: []const u8) !void {
         const secrets = try Secrets.create(ctx);
         defer secrets.remove(ctx);
         const output = try std.fs.path.join(ctx.arena, &.{ out_dir, std.fs.path.basename(app) });
@@ -280,13 +297,13 @@ const Context = struct {
         Io.Dir.cwd().deleteTree(ctx.io, output) catch {};
         const argv = try std.mem.concat(ctx.arena, []const u8, &.{
             &.{ rcodesign, "sign", "--for-notarization", "--code-signature-flags", "runtime" },
-            try ctx.signingArgs(secrets),
+            try ctx.signingArgs(secrets, certificate),
             &.{ app, output },
         });
         _ = try ctx.run(argv, .{ .echo = false, .timeout_s = 600 });
     }
 
-    fn signFile(ctx: Context, rcodesign: []const u8, input: []const u8, output: []const u8) !void {
+    fn signFile(ctx: Context, rcodesign: []const u8, certificate: []const u8, input: []const u8, output: []const u8) !void {
         const secrets = try Secrets.create(ctx);
         defer secrets.remove(ctx);
         // The certificate was already checked against Apple's requirements
@@ -294,7 +311,7 @@ const Context = struct {
         // timestamps signatures by default.
         const argv = try std.mem.concat(ctx.arena, []const u8, &.{
             &.{ rcodesign, "sign" },
-            try ctx.signingArgs(secrets),
+            try ctx.signingArgs(secrets, certificate),
             &.{ input, output },
         });
         _ = try ctx.run(argv, .{ .echo = false, .timeout_s = 600 });

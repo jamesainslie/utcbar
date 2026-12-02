@@ -85,6 +85,8 @@ The step fails before signing anything unless the tag matches `.version` in `bui
 | `NOTARY_API_KEY_ID` | ID of that key |
 | `NOTARY_ISSUER_ID` | Issuer ID of the App Store Connect team |
 
+The public half of the Developer ID certificate is checked in as `macos/developer-id-application.pem`, and rcodesign signs with it. The `.p12` supplies only the private key, because rcodesign would otherwise sign with the last certificate in the `.p12`, which is Apple's intermediate CA when the export includes the chain. Replace the file when the certificate is renewed. It expires on 20 August 2031.
+
 The build writes the secrets for rcodesign into an owner-only temporary directory and removes it when each step finishes. Output goes to `zig-out/dist`, and that version's changelog section goes to `zig-out/release-notes.md`. On a Mac, `zig build verify-release` checks the signed image and the app inside it with `codesign`, `stapler` and `spctl`.
 
 ### Release
