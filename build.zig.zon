@@ -1,7 +1,36 @@
 .{
     .name = .utcbar,
+    // The app's version. build.zig writes it into Info.plist and the disk
+    // image name, and `zig build release -Dtag=...` checks the tag against it.
     .version = "0.2.0",
     .minimum_zig_version = "0.17.1",
+    .dependencies = .{
+        // Universal binary and disk image for `zig build package` and
+        // `zig build release`.
+        .macpack = .{
+            .url = "git+https://github.com/yaklabco/macpack?ref=v0.1.0#ce1f88fe54a902040e4bd927a49a66162fdce184",
+            .hash = "macpack-0.1.0-5Sx_FLHIBgBkc6e9MvtfXF5LxQ_ETVk32Fun74FFcvoJ",
+            .lazy = true,
+        },
+        // rcodesign 0.29.0 from apple-platform-rs, which signs and notarizes
+        // in `zig build release`. One archive per build host; only the
+        // host's is fetched.
+        .rcodesign_x86_64_linux = .{
+            .url = "https://github.com/indygreg/apple-platform-rs/releases/download/apple-codesign%2F0.29.0/apple-codesign-0.29.0-x86_64-unknown-linux-musl.tar.gz",
+            .hash = "N-V-__8AAHSPyAEK-r3idxSKhljIUa-u5X3CaaneZRbsaVnI",
+            .lazy = true,
+        },
+        .rcodesign_aarch64_linux = .{
+            .url = "https://github.com/indygreg/apple-platform-rs/releases/download/apple-codesign%2F0.29.0/apple-codesign-0.29.0-aarch64-unknown-linux-musl.tar.gz",
+            .hash = "N-V-__8AAIkorgGMVqudlBn_as94z-Rp3dCS4JIozi98HNyO",
+            .lazy = true,
+        },
+        .rcodesign_macos = .{
+            .url = "https://github.com/indygreg/apple-platform-rs/releases/download/apple-codesign%2F0.29.0/apple-codesign-0.29.0-macos-universal.tar.gz",
+            .hash = "N-V-__8AANeuGgOjV-9dBDM6yzTDAyFE4xiee_gNOTcwWiDq",
+            .lazy = true,
+        },
+    },
     .paths = .{""},
     .fingerprint = 0x4652768b63e92b24,
 }

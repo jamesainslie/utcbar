@@ -16,7 +16,7 @@ concurrency:
 
 jobs:
   linux:
-    name: Test and cross-compile
+    name: Test and package
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -27,18 +27,20 @@ jobs:
         with:
           version: 0.17.1
       - name: Check formatting
-        run: zig fmt --check build.zig src
-      - name: Lint shell scripts
-        run: shellcheck scripts/*.sh
+        run: zig fmt --check build.zig build.zig.zon src tools
       - name: Unit tests
         run: zig build test --summary all
-      - name: Cross-compile for Apple Silicon
-        run: zig build -Drelease -Dtarget=aarch64-macos --prefix zig-out/aarch64
-      - name: Cross-compile for Intel
-        run: zig build -Drelease -Dtarget=x86_64-macos --prefix zig-out/x86_64
+      # Unsigned. The Release workflow signs and notarizes release images.
+      - name: Build the universal app and disk image
+        run: zig build package --summary all
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: UTCBar-dmg-unsigned
+          path: zig-out/dist/
+          if-no-files-found: error
 
   macos:
-    name: Package disk image
+    name: Verify with Apple tools
     runs-on: macos-latest
     timeout-minutes: 15
     steps:
@@ -50,11 +52,8 @@ jobs:
           version: 0.17.1
       - name: Unit tests
         run: zig build test --summary all
-      # Ad-hoc signed. The Release workflow signs and notarizes release images.
-      - name: Build universal app and disk image
-        run: ./scripts/package.sh
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: UTCBar-dmg-unsigned
-          path: dist/
-          if-no-files-found: error
+      - name: Build a native app
+        run: zig build --summary all
+      # Mounts the disk image and checks it with hdiutil, lipo and plutil.
+      - name: Build and verify the disk image
+        run: zig build package verify-package --summary all
