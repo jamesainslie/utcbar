@@ -4,6 +4,23 @@ All notable changes to this project are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Fixed
+
+- The release workflow fails instead of publishing a disk image that was not notarized. `scripts/package.sh` takes `REQUIRE_NOTARIZATION=1` for this.
+- A native `zig build` on a Mac now targets macOS 13, matching `LSMinimumSystemVersion`, instead of the build host's version.
+- Each timer and menu callback runs in its own autorelease pool, so per-tick objects are freed even when the app receives no events.
+- Copy ISO 8601 Timestamp no longer risks clearing the pasteboard without writing to it.
+- The signing script keeps the decoded certificate owner-only and deletes it even when import fails.
+
+### Changed
+
+- Classes and constants used after launch are resolved once at startup. The tick reads the clock with `clock_gettime` and formats the title without a calendar conversion.
+- `Id`, `Sel` and `Class` are distinct types, and the formatters take fixed-size buffers sized for five-digit years.
+- `zig build -Dtarget=<non-macOS>` reports a build failure instead of panicking, and `zig build test` runs with any target.
+- CI checkouts no longer persist credentials, and superseded pull request runs are cancelled.
+
 ## [0.2.0] - 2026-12-02
 
 ### Added
