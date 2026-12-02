@@ -12,6 +12,9 @@
 #   ASC_KEY_ID, ASC_ISSUER_ID, ASC_P8_PATH
 #                      to notarize with an App Store Connect API key.
 #                      Notarization runs only with a Developer ID identity.
+#   REQUIRE_NOTARIZATION  Set to 1 to fail instead of skipping notarization
+#                      when the identity or notary credentials are missing.
+#                      The release workflow sets it.
 #   ZIG                Zig binary to use. Defaults to "zig".
 #   RELEASE_VERSION    Version in the disk image name, such as 0.2.0-rc.1.
 #                      Defaults to CFBundleShortVersionString.
@@ -30,6 +33,14 @@ readonly dist="$root/dist"
 readonly work="$dist/work"
 readonly zig="${ZIG:-zig}"
 readonly identity="${CODESIGN_IDENTITY:--}"
+readonly require_notarization="${REQUIRE_NOTARIZATION:-0}"
+case "$require_notarization" in
+    0 | 1) ;;
+    *)
+        printf 'error: REQUIRE_NOTARIZATION must be 0 or 1, got %s\n' "$require_notarization" >&2
+        exit 1
+        ;;
+esac
 
 log() {
     printf '==> %s\n' "$*" >&2
@@ -91,13 +102,17 @@ build_dmg() {
     hdiutil create -quiet -volname "$app_name" -srcfolder "$staging" -fs HFS+ -format UDZO -ov "$dmg"
 }
 
+has_api_key() {
+    [[ -n "${ASC_KEY_ID:-}" && -n "${ASC_ISSUER_ID:-}" && -n "${ASC_P8_PATH:-}" ]]
+}
+
 notarize() {
     local dmg="$1"
     local auth=()
 
     if [[ -n "${NOTARY_PROFILE:-}" ]]; then
         auth=(--keychain-profile "$NOTARY_PROFILE")
-    elif [[ -n "${ASC_KEY_ID:-}" && -n "${ASC_ISSUER_ID:-}" && -n "${ASC_P8_PATH:-}" ]]; then
+    elif has_api_key; then
         auth=(--key "$ASC_P8_PATH" --key-id "$ASC_KEY_ID" --issuer "$ASC_ISSUER_ID")
     else
         log "no notary credentials set, skipping notarization"
@@ -115,6 +130,11 @@ notarize() {
 main() {
     [[ "$(uname -s)" == "Darwin" ]] || die "packaging needs macOS (codesign, hdiutil)"
     require "$zig" lipo codesign hdiutil xcrun shasum
+    if [[ "$require_notarization" == 1 ]]; then
+        [[ "$identity" != "-" ]] || die "REQUIRE_NOTARIZATION needs a Developer ID in CODESIGN_IDENTITY"
+        [[ -n "${NOTARY_PROFILE:-}" ]] || has_api_key ||
+            die "REQUIRE_NOTARIZATION needs NOTARY_PROFILE or all of ASC_KEY_ID, ASC_ISSUER_ID and ASC_P8_PATH"
+    fi
 
     local ver app dmg
     ver="${RELEASE_VERSION:-$(version)}"

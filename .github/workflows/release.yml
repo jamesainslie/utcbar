@@ -26,6 +26,8 @@ jobs:
       contents: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - uses: mlugg/setup-zig@d1434d08867e3ee9daa34448df10607b98908d29 # v2.2.1
         with:
           version: 0.17.1
@@ -47,6 +49,10 @@ jobs:
         env:
           NOTARY_API_KEY: ${{ secrets.NOTARY_API_KEY }}
         run: |
+          if [[ -z "$NOTARY_API_KEY" ]]; then
+            echo "::error::the NOTARY_API_KEY secret is empty or missing"
+            exit 1
+          fi
           key="$RUNNER_TEMP/notary-api-key.p8"
           (umask 077 && printf '%s\n' "$NOTARY_API_KEY" >"$key")
           echo "ASC_P8_PATH=$key" >>"$GITHUB_ENV"
@@ -56,6 +62,8 @@ jobs:
           ASC_KEY_ID: ${{ secrets.NOTARY_API_KEY_ID }}
           ASC_ISSUER_ID: ${{ secrets.NOTARY_ISSUER_ID }}
           RELEASE_VERSION: ${{ steps.meta.outputs.version }}
+          # Fail rather than publish an image that was not notarized.
+          REQUIRE_NOTARIZATION: "1"
         run: ./scripts/package.sh
 
       - name: Publish the release

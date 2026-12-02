@@ -21,8 +21,10 @@ die() {
 }
 
 readonly keychain="${RUNNER_TEMP:?RUNNER_TEMP must be set}/signing.keychain-db"
+readonly p12="$RUNNER_TEMP/signing.p12"
 
 cleanup() {
+    rm -f -- "$p12"
     if [[ -f "$keychain" ]]; then
         security delete-keychain "$keychain"
     fi
@@ -33,12 +35,15 @@ import() {
     : "${P12_PASSWORD:?P12_PASSWORD must be set}"
     : "${GITHUB_ENV:?GITHUB_ENV must be set}"
 
-    local p12="$RUNNER_TEMP/signing.p12"
     local keychain_password identity
     local existing=()
 
+    # The decoded certificate holds the private key: keep it owner-only and
+    # delete it even if a step below fails.
+    trap 'rm -f -- "$p12"' EXIT
     keychain_password="$(uuidgen)"
-    printf '%s' "$P12_BASE64" | base64 --decode >"$p12"
+    rm -f -- "$p12" # a leftover file would keep its old mode
+    (umask 077 && printf '%s' "$P12_BASE64" | base64 --decode >"$p12")
 
     security create-keychain -p "$keychain_password" "$keychain"
     security set-keychain-settings -lut 3600 "$keychain"
