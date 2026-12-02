@@ -167,6 +167,10 @@ fn addPackageSteps(
     const version = if (std.mem.startsWith(u8, tag_text, "v")) tag_text[1..] else tag_text;
     const name = b.fmt("{s}-{s}.dmg", .{ app_name, version });
 
+    // The public Developer ID Application certificate that signs releases.
+    // The private key comes from the DEVELOPER_ID_P12_BASE64 secret.
+    const certificate = b.path("macos/developer-id-application.pem");
+
     // Fail before signing anything if the tag, build.zig.zon and the
     // changelog disagree.
     const check = b.addRunArtifact(release_tool);
@@ -176,6 +180,7 @@ fn addPackageSteps(
     const sign_app = b.addRunArtifact(release_tool);
     sign_app.addArg("sign-app");
     sign_app.addFileArg(rcodesign);
+    sign_app.addFileArg(certificate);
     sign_app.addDirectoryArg(app);
     const signed_app = sign_app.addOutputDirectoryArg("signed").path(b, app_name ++ ".app");
     sign_app.step.dependOn(&check.step);
@@ -185,6 +190,7 @@ fn addPackageSteps(
     const sign_dmg = b.addRunArtifact(release_tool);
     sign_dmg.addArg("sign-file");
     sign_dmg.addFileArg(rcodesign);
+    sign_dmg.addFileArg(certificate);
     sign_dmg.addFileArg(dmg);
     const signed_dmg = sign_dmg.addOutputFileArg(name);
 
