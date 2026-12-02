@@ -2,7 +2,7 @@
     .name = .utcbar,
     // The app's version. build.zig writes it into Info.plist and the disk
     // image name, and `zig build release -Dtag=...` checks the tag against it.
-    .version = "0.2.0",
+    .version = "0.2.1",
     .minimum_zig_version = "0.17.1",
     .dependencies = .{
         // Universal binary and disk image for `zig build package` and
