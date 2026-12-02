@@ -19,7 +19,7 @@ It is a single universal binary of about 300 KB, written in [Zig](https://ziglan
 
 UTCBar needs macOS 13 Ventura or later and runs natively on Apple Silicon and Intel Macs.
 
-To start UTCBar when you log in, add it in **System Settings > General > Login Items**.
+UTCBar starts when you log in. The first time it runs from `/Applications` or `~/Applications`, it adds itself to **System Settings > General > Login Items**. To stop that, turn off **Start at Login** in its menu. It never re-adds itself after you turn it off, whether you do it in the menu or in System Settings. A copy run from the disk image or a build folder does not add itself.
 
 To verify a download, compare it with the `.sha256` file published next to it:
 
@@ -35,12 +35,13 @@ Click the time to open the menu:
 | --- | --- |
 | Date | Shows the full UTC date, such as `Tuesday, 1 December 2026` |
 | Show Seconds | Switches between `14:05 UTC` and `14:05:09 UTC`. UTCBar remembers the choice |
+| Start at Login | Adds UTCBar to or removes it from your login items. A dash means macOS is waiting for you to allow it in System Settings |
 | Copy ISO 8601 Timestamp | Copies the current time, such as `2026-12-01T14:05:09Z` |
 | Quit UTCBar | Quits the app |
 
 UTCBar redraws just after each minute boundary, or each second with seconds turned on. It does not poll. It also re-syncs when the Mac wakes from sleep and when the system clock changes.
 
-To uninstall, quit UTCBar and move it from Applications to the Trash. Its only saved setting is the seconds toggle, which you can remove with `defaults delete io.github.jamesainslie.utcbar`.
+To uninstall, turn off **Start at Login**, quit UTCBar and move it from Applications to the Trash. Its saved settings are the seconds toggle and a note that it has set up the login item, which you can remove with `defaults delete io.github.jamesainslie.utcbar`.
 
 ## Build from source
 
