@@ -25,15 +25,22 @@ const control_state_on: isize = 1;
 const control_state_off: isize = 0;
 const font_weight_regular: f64 = 0;
 
-/// Everything the Objective-C callbacks need. There is one menu bar item per
-/// process, so global state keeps the callbacks simple.
+/// Everything the Objective-C callbacks need, resolved once at launch. There
+/// is one menu bar item per process, so global state keeps the callbacks
+/// simple.
 const State = struct {
     controller: Id,
     button: Id,
     date_item: Id,
     seconds_item: Id,
     login_item: Id,
+    timer_class: objc.Class,
+    run_loop: Id,
+    sm_app_service: objc.Class,
     run_loop_modes: Id,
+    defaults: Id,
+    pasteboard_class: objc.Class,
+    pasteboard_string_type: Id,
     timer: ?Id = null,
     precision: clock.Precision,
 };
@@ -43,25 +50,27 @@ var state: State = undefined;
 pub fn main() !void {
     try objc.load();
 
-    const pool = objc.poolPush();
-    try setUp();
-    objc.poolPop(pool);
-
-    const app = msg(Id, try objc.class("NSApplication"), "sharedApplication", .{});
+    const app = app: {
+        const pool = objc.poolPush();
+        defer objc.poolPop(pool);
+        break :app try setUp();
+    };
     msg(void, app, "run", .{});
 }
 
-fn setUp() !void {
+/// Build the status item and its menu, start the clock, and return the
+/// shared NSApplication.
+fn setUp() !Id {
     const app = msg(Id, try objc.class("NSApplication"), "sharedApplication", .{});
-    msg(void, app, "setActivationPolicy:", .{activation_policy_accessory});
+    _ = msg(objc.BOOL, app, "setActivationPolicy:", .{activation_policy_accessory});
 
     const controller_class = try objc.defineClass("UTCBarController", "NSObject", &.{
-        .{ .selector = "tick:", .imp = &tick, .types = "v@:@" },
-        .{ .selector = "refresh:", .imp = &refresh, .types = "v@:@" },
-        .{ .selector = "toggleSeconds:", .imp = &toggleSeconds, .types = "v@:@" },
-        .{ .selector = "toggleLoginItem:", .imp = &toggleLoginItem, .types = "v@:@" },
-        .{ .selector = "copyTimestamp:", .imp = &copyTimestamp, .types = "v@:@" },
-        .{ .selector = "menuNeedsUpdate:", .imp = &menuNeedsUpdate, .types = "v@:@" },
+        .{ .selector = "tick:", .imp = action(update), .types = "v@:@" },
+        .{ .selector = "refresh:", .imp = action(update), .types = "v@:@" },
+        .{ .selector = "toggleSeconds:", .imp = action(toggleSeconds), .types = "v@:@" },
+        .{ .selector = "toggleLoginItem:", .imp = action(toggleLoginItem), .types = "v@:@" },
+        .{ .selector = "copyTimestamp:", .imp = action(copyTimestamp), .types = "v@:@" },
+        .{ .selector = "menuNeedsUpdate:", .imp = action(menuNeedsUpdate), .types = "v@:@" },
     });
     const controller = msg(Id, msg(Id, controller_class, "alloc", .{}), "init", .{});
 
@@ -78,17 +87,18 @@ fn setUp() !void {
     const font = msg(Id, ns_font, "monospacedDigitSystemFontOfSize:weight:", .{ size, font_weight_regular });
     msg(void, button, "setFont:", .{font});
 
+    const ns_menu_item = try objc.class("NSMenuItem");
     const menu = msg(Id, msg(Id, try objc.class("NSMenu"), "alloc", .{}), "initWithTitle:", .{objc.string("")});
     msg(void, menu, "setDelegate:", .{controller});
     const date_item = addItem(menu, "", null, "");
-    addSeparator(menu);
+    addSeparator(menu, ns_menu_item);
     const seconds_item = addItem(menu, "Show Seconds", "toggleSeconds:", "s");
     msg(void, seconds_item, "setTarget:", .{controller});
     const login_item = addItem(menu, "Start at Login", "toggleLoginItem:", "");
     msg(void, login_item, "setTarget:", .{controller});
     const copy_item = addItem(menu, "Copy ISO 8601 Timestamp", "copyTimestamp:", "c");
     msg(void, copy_item, "setTarget:", .{controller});
-    addSeparator(menu);
+    addSeparator(menu, ns_menu_item);
     const quit_item = addItem(menu, "Quit UTCBar", "terminate:", "q");
     msg(void, quit_item, "setTarget:", .{app});
     msg(void, status_item, "setMenu:", .{menu});
@@ -102,55 +112,72 @@ fn setUp() !void {
         .date_item = date_item,
         .seconds_item = seconds_item,
         .login_item = login_item,
+        .timer_class = try objc.class("NSTimer"),
+        // Owned references, so these outlive the setup autorelease pool.
+        .run_loop = msg(Id, msg(Id, try objc.class("NSRunLoop"), "mainRunLoop", .{}), "retain", .{}),
+        .sm_app_service = try objc.class("SMAppService"),
         .run_loop_modes = try objc.constant(.foundation, "NSRunLoopCommonModes"),
+        .defaults = msg(Id, defaults, "retain", .{}),
+        .pasteboard_class = try objc.class("NSPasteboard"),
+        .pasteboard_string_type = try objc.constant(.appkit, "NSPasteboardTypeString"),
         .precision = if (show_seconds) .seconds else .minutes,
     };
     setItemState(seconds_item, show_seconds);
-    try enableLoginItemOnFirstLaunch(defaults);
+    try enableLoginItemOnFirstLaunch();
 
     // Timers do not count time asleep, and the wall clock can jump, so
     // re-sync on wake and on clock changes.
     const workspace = msg(Id, try objc.class("NSWorkspace"), "sharedWorkspace", .{});
     const workspace_center = msg(Id, workspace, "notificationCenter", .{});
-    observe(workspace_center, try objc.constant(.appkit, "NSWorkspaceDidWakeNotification"));
+    observe(workspace_center, controller, try objc.constant(.appkit, "NSWorkspaceDidWakeNotification"));
     const default_center = msg(Id, try objc.class("NSNotificationCenter"), "defaultCenter", .{});
-    observe(default_center, try objc.constant(.foundation, "NSSystemClockDidChangeNotification"));
+    observe(default_center, controller, try objc.constant(.foundation, "NSSystemClockDidChangeNotification"));
 
     update();
+    return app;
 }
 
-fn addItem(menu: Id, title: []const u8, action: ?[*:0]const u8, key: []const u8) Id {
-    const selector: ?Sel = if (action) |a| objc.sel(a) else null;
+/// An IMP for a `v@:@` action method that runs `body` in its own autorelease
+/// pool, so objects made on each tick are freed even when no events arrive.
+fn action(comptime body: fn () void) objc.Imp {
+    return &struct {
+        fn imp(_: Id, _: Sel, _: ?Id) callconv(.c) void {
+            const pool = objc.poolPush();
+            defer objc.poolPop(pool);
+            body();
+        }
+    }.imp;
+}
+
+fn addItem(menu: Id, title: []const u8, action_name: ?[*:0]const u8, key: []const u8) Id {
+    const selector: ?Sel = if (action_name) |a| objc.sel(a) else null;
     return msg(Id, menu, "addItemWithTitle:action:keyEquivalent:", .{ objc.string(title), selector, objc.string(key) });
 }
 
-fn addSeparator(menu: Id) void {
-    const separator = msg(Id, objc.class("NSMenuItem") catch unreachable, "separatorItem", .{});
-    msg(void, menu, "addItem:", .{separator});
+fn addSeparator(menu: Id, ns_menu_item: objc.Class) void {
+    msg(void, menu, "addItem:", .{msg(Id, ns_menu_item, "separatorItem", .{})});
 }
 
 fn setItemState(item: Id, on: bool) void {
     msg(void, item, "setState:", .{if (on) control_state_on else control_state_off});
 }
 
-fn observe(center: Id, name: Id) void {
-    msg(void, center, "addObserver:selector:name:object:", .{ state.controller, objc.sel("refresh:"), name, @as(?Id, null) });
+fn observe(center: Id, observer: Id, name: Id) void {
+    msg(void, center, "addObserver:selector:name:object:", .{ observer, objc.sel("refresh:"), name, @as(?Id, null) });
 }
 
+/// Unix time in fractional seconds, read without an Objective-C round trip.
 fn now() f64 {
-    const date = msg(Id, objc.class("NSDate") catch unreachable, "date", .{});
-    return msg(f64, date, "timeIntervalSince1970", .{});
-}
-
-fn unixSeconds(t: f64) u64 {
-    return @intFromFloat(@max(0, @floor(t)));
+    var ts: std.c.timespec = undefined;
+    if (std.c.clock_gettime(.REALTIME, &ts) != 0) @panic("clock_gettime(CLOCK_REALTIME) failed");
+    return @as(f64, @floatFromInt(ts.sec)) + @as(f64, @floatFromInt(ts.nsec)) / std.time.ns_per_s;
 }
 
 /// Redraw the title and schedule the next redraw just past the next boundary.
 fn update() void {
     const t = now();
-    var buf: [16]u8 = undefined;
-    const title = clock.formatTitle(&buf, unixSeconds(t), state.precision);
+    var buf: [clock.title_max]u8 = undefined;
+    const title = clock.formatTitle(&buf, clock.unixSeconds(t), state.precision);
     msg(void, state.button, "setTitle:", .{objc.string(title)});
     log.debug("title {s} at {d:.3}", .{ title, t });
     schedule(t);
@@ -159,13 +186,12 @@ fn update() void {
 fn schedule(t: f64) void {
     if (state.timer) |old| {
         msg(void, old, "invalidate", .{});
-        // Autorelease rather than release: this may run inside the old
-        // timer's own callback.
-        _ = msg(Id, old, "autorelease", .{});
+        // Safe even inside the old timer's own callback: the run loop keeps
+        // a firing timer retained until its callback returns.
+        msg(void, old, "release", .{});
     }
 
-    const ns_timer = objc.class("NSTimer") catch unreachable;
-    const timer = msg(Id, ns_timer, "timerWithTimeInterval:target:selector:userInfo:repeats:", .{
+    const timer = msg(Id, state.timer_class, "timerWithTimeInterval:target:selector:userInfo:repeats:", .{
         clock.secondsUntilNextTick(t, state.precision),
         state.controller,
         objc.sel("tick:"),
@@ -182,31 +208,19 @@ fn schedule(t: f64) void {
     state.timer = timer;
 
     // Common modes keep the clock ticking while the menu is open.
-    const run_loop = msg(Id, objc.class("NSRunLoop") catch unreachable, "mainRunLoop", .{});
-    msg(void, run_loop, "addTimer:forMode:", .{ timer, state.run_loop_modes });
+    msg(void, state.run_loop, "addTimer:forMode:", .{ timer, state.run_loop_modes });
 }
 
-fn tick(_: Id, _: Sel, _: ?Id) callconv(.c) void {
-    update();
-}
-
-fn refresh(_: Id, _: Sel, _: ?Id) callconv(.c) void {
-    update();
-}
-
-fn toggleSeconds(_: Id, _: Sel, _: ?Id) callconv(.c) void {
+fn toggleSeconds() void {
     const show_seconds = state.precision == .minutes;
     state.precision = if (show_seconds) .seconds else .minutes;
     setItemState(state.seconds_item, show_seconds);
-
-    const defaults = msg(Id, objc.class("NSUserDefaults") catch unreachable, "standardUserDefaults", .{});
-    msg(void, defaults, "setBool:forKey:", .{ objc.fromBool(show_seconds), objc.string(show_seconds_key) });
+    msg(void, state.defaults, "setBool:forKey:", .{ objc.fromBool(show_seconds), objc.string(show_seconds_key) });
     update();
 }
 
 fn loginService() Id {
-    const sm_app_service = objc.class("SMAppService") catch unreachable; // loaded with ServiceManagement
-    return msg(Id, sm_app_service, "mainAppService", .{});
+    return msg(Id, state.sm_app_service, "mainAppService", .{});
 }
 
 fn loginStatus() login.Status {
@@ -220,21 +234,25 @@ fn utf8(s: Id) []const u8 {
 
 /// Register or unregister the app as a login item. Logs and returns false
 /// when ServiceManagement refuses.
-fn applyLoginAction(action: login.Action) bool {
+fn applyLoginAction(change: login.Action) bool {
     var err: ?Id = null;
-    const selector: [*:0]const u8 = switch (action) {
+    const selector: [*:0]const u8 = switch (change) {
         .register => "registerAndReturnError:",
         .unregister => "unregisterAndReturnError:",
     };
     if (objc.toBool(msg(objc.BOOL, loginService(), selector, .{&err}))) return true;
     if (err) |e| {
-        log.err("{s} failed: {s}", .{ @tagName(action), utf8(msg(Id, e, "localizedDescription", .{})) });
+        log.err("{s} failed: {s}", .{ @tagName(change), utf8(msg(Id, e, "localizedDescription", .{})) });
     }
     return false;
 }
 
-fn enableLoginItemOnFirstLaunch(defaults: Id) !void {
-    const configured = objc.toBool(msg(objc.BOOL, defaults, "boolForKey:", .{objc.string(login_item_configured_key)}));
+fn markLoginItemConfigured() void {
+    msg(void, state.defaults, "setBool:forKey:", .{ objc.fromBool(true), objc.string(login_item_configured_key) });
+}
+
+fn enableLoginItemOnFirstLaunch() !void {
+    const configured = objc.toBool(msg(objc.BOOL, state.defaults, "boolForKey:", .{objc.string(login_item_configured_key)}));
     if (configured) return;
 
     const bundle = msg(Id, try objc.class("NSBundle"), "mainBundle", .{});
@@ -246,39 +264,31 @@ fn enableLoginItemOnFirstLaunch(defaults: Id) !void {
 
     // Leave the flag unset on failure so the next launch tries again.
     if (!applyLoginAction(.register)) return;
-    msg(void, defaults, "setBool:forKey:", .{ objc.fromBool(true), objc.string(login_item_configured_key) });
+    markLoginItemConfigured();
 }
 
-fn toggleLoginItem(_: Id, _: Sel, _: ?Id) callconv(.c) void {
-    const action = login.toggleAction(loginStatus());
-    if (applyLoginAction(action)) {
-        const defaults = msg(Id, objc.class("NSUserDefaults") catch unreachable, "standardUserDefaults", .{});
-        msg(void, defaults, "setBool:forKey:", .{ objc.fromBool(true), objc.string(login_item_configured_key) });
-    }
+fn toggleLoginItem() void {
+    const change = login.toggleAction(loginStatus());
+    if (applyLoginAction(change)) markLoginItemConfigured();
     // macOS may hold a new login item until the user allows it.
-    if (action == .register and loginStatus() == .requires_approval) {
-        const sm_app_service = objc.class("SMAppService") catch unreachable;
-        msg(void, sm_app_service, "openSystemSettingsLoginItems", .{});
+    if (change == .register and loginStatus() == .requires_approval) {
+        msg(void, state.sm_app_service, "openSystemSettingsLoginItems", .{});
     }
 }
 
-fn copyTimestamp(_: Id, _: Sel, _: ?Id) callconv(.c) void {
-    var buf: [24]u8 = undefined;
-    const stamp = clock.formatIso8601(&buf, unixSeconds(now()));
-    const pasteboard = msg(Id, objc.class("NSPasteboard") catch unreachable, "generalPasteboard", .{});
+fn copyTimestamp() void {
+    var buf: [clock.iso8601_max]u8 = undefined;
+    const stamp = clock.formatIso8601(&buf, clock.unixSeconds(now()));
+    // Fetched on each use: AppKit does not promise the shared pasteboard
+    // object lives for the whole process.
+    const pasteboard = msg(Id, state.pasteboard_class, "generalPasteboard", .{});
     _ = msg(isize, pasteboard, "clearContents", .{});
-    const string_type = objc.constant(.appkit, "NSPasteboardTypeString") catch return;
-    _ = msg(objc.BOOL, pasteboard, "setString:forType:", .{ objc.string(stamp), string_type });
+    _ = msg(objc.BOOL, pasteboard, "setString:forType:", .{ objc.string(stamp), state.pasteboard_string_type });
 }
 
-fn menuNeedsUpdate(_: Id, _: Sel, _: ?Id) callconv(.c) void {
-    var buf: [40]u8 = undefined;
-    msg(void, state.date_item, "setTitle:", .{objc.string(clock.formatDate(&buf, unixSeconds(now())))});
+fn menuNeedsUpdate() void {
+    var buf: [clock.date_max]u8 = undefined;
+    msg(void, state.date_item, "setTitle:", .{objc.string(clock.formatDate(&buf, clock.unixSeconds(now())))});
     // Read the status each time: it can also change in System Settings.
     msg(void, state.login_item, "setState:", .{@backingInt(login.menuState(loginStatus()))});
-}
-
-test {
-    _ = clock;
-    _ = login;
 }
