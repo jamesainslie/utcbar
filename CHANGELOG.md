@@ -6,6 +6,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [0.2.1] - 2026-12-02
+
 ### Changed
 
 - Releases are built, signed and notarized on Linux by `zig build release`, then checked on a Mac with `codesign`, `stapler` and `spctl` before the workflow publishes them. [macpack](https://github.com/yaklabco/macpack) merges the universal binary and makes the disk image. [rcodesign](https://github.com/indygreg/apple-platform-rs) signs and notarizes. `build.zig.zon` pins both.
@@ -46,5 +48,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - GitHub Actions workflow that tests and builds on Linux and macOS.
 - Release workflow: pushing a `v*` tag builds, signs and notarizes the disk image and publishes it as a GitHub release, with notes from this changelog.
 
+[Unreleased]: https://github.com/jamesainslie/utcbar/compare/v0.2.1...HEAD
+[0.2.1]: https://github.com/jamesainslie/utcbar/releases/tag/v0.2.1
 [0.2.0]: https://github.com/jamesainslie/utcbar/releases/tag/v0.2.0
 [0.1.0]: https://github.com/jamesainslie/utcbar/releases/tag/v0.1.0
