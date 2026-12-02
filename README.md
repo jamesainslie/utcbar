@@ -66,6 +66,31 @@ export NOTARY_PROFILE=my-notary-profile   # from `xcrun notarytool store-credent
 
 Instead of `NOTARY_PROFILE` you can set `ASC_KEY_ID`, `ASC_ISSUER_ID` and `ASC_P8_PATH` to use an App Store Connect API key. Without `CODESIGN_IDENTITY` the script signs ad-hoc and skips notarization. CI builds an image that way on every pull request.
 
+### Release
+
+The [Release workflow](.github/workflows/release.yml) publishes releases. To cut one:
+
+1. Set the new version in `macos/Info.plist` (`CFBundleShortVersionString`, and bump `CFBundleVersion`) and in `build.zig.zon`.
+2. Add a `## [x.y.z] - YYYY-MM-DD` section to `CHANGELOG.md`.
+3. Merge, then tag the merge commit and push the tag:
+
+   ```sh
+   git tag v0.2.0
+   git push origin v0.2.0
+   ```
+
+The workflow checks that the tag matches both version fields and the changelog. It runs the tests, then builds, signs and notarizes the disk image. It publishes a GitHub release with the image, its SHA-256 file, and that version's changelog section as the notes. A tag with a suffix, such as `v0.2.0-rc.1`, publishes a prerelease.
+
+The workflow signs with secrets stored in the repository's `release` environment, which only `v*` tags can use:
+
+| Secret | Contents |
+| --- | --- |
+| `DEVELOPER_ID_P12_BASE64` | Base64 of a `.p12` export of the Developer ID Application certificate and its private key |
+| `DEVELOPER_ID_P12_PASSWORD` | Password of that `.p12` |
+| `NOTARY_API_KEY` | App Store Connect API key (`.p8` contents) with access to the notary service |
+| `NOTARY_API_KEY_ID` | ID of that key |
+| `NOTARY_ISSUER_ID` | Issuer ID of the App Store Connect team |
+
 ## How it works
 
 UTCBar talks to AppKit through the Objective-C runtime instead of linking against Apple's frameworks:

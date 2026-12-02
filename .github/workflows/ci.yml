@@ -20,8 +20,8 @@ jobs:
           version: 0.17.1
       - name: Check formatting
         run: zig fmt --check build.zig src
-      - name: Lint packaging script
-        run: shellcheck scripts/package.sh
+      - name: Lint shell scripts
+        run: shellcheck scripts/*.sh
       - name: Unit tests
         run: zig build test --summary all
       - name: Cross-compile for Apple Silicon

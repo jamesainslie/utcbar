@@ -13,6 +13,8 @@
 #                      to notarize with an App Store Connect API key.
 #                      Notarization runs only with a Developer ID identity.
 #   ZIG                Zig binary to use. Defaults to "zig".
+#   RELEASE_VERSION    Version in the disk image name, such as 0.2.0-rc.1.
+#                      Defaults to CFBundleShortVersionString.
 #
 # Output: dist/UTCBar-<version>.dmg and its .sha256 file.
 
@@ -115,7 +117,7 @@ main() {
     require "$zig" lipo codesign hdiutil xcrun shasum
 
     local ver app dmg
-    ver="$(version)"
+    ver="${RELEASE_VERSION:-$(version)}"
     app="$work/$app_name.app"
     dmg="$dist/$app_name-$ver.dmg"
 

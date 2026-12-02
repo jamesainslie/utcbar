@@ -15,5 +15,6 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - Universal build for Apple Silicon and Intel Macs running macOS 13 or later.
 - `scripts/package.sh`, which builds a signed and notarized drag-to-install disk image.
 - GitHub Actions workflow that tests and builds on Linux and macOS.
+- Release workflow: pushing a `v*` tag builds, signs and notarizes the disk image and publishes it as a GitHub release, with notes from this changelog.
 
 [0.1.0]: https://github.com/jamesainslie/utcbar/releases/tag/v0.1.0
