@@ -53,11 +53,11 @@ zig build -Drelease      # build zig-out/UTCBar.app
 open zig-out/UTCBar.app
 ```
 
-On a Mac the build targets that Mac. On Linux or Windows it cross-compiles for Apple Silicon. Add `-Dtarget=x86_64-macos` for an Intel build.
+On a Mac the build targets that Mac's architecture at macOS 13. On Linux or Windows it cross-compiles for Apple Silicon. Add `-Dtarget=x86_64-macos` for an Intel build.
 
 ### Package a release
 
-`scripts/package.sh` runs on macOS. It builds both architectures and merges them into a universal binary with `lipo`. It then signs the app and wraps it in a disk image with an Applications shortcut. With a Developer ID and notary credentials it also signs the disk image with hardened runtime, notarizes it, and staples the ticket.
+`scripts/package.sh` runs on macOS. It builds both architectures and merges them into a universal binary with `lipo`. It then signs the app and wraps it in a disk image with an Applications shortcut. With a Developer ID it signs the app with the hardened runtime and also signs the disk image. With notary credentials as well, it notarizes the image and staples the ticket.
 
 ```sh
 export CODESIGN_IDENTITY="Developer ID Application: Your Name (TEAMID)"
@@ -65,7 +65,7 @@ export NOTARY_PROFILE=my-notary-profile   # from `xcrun notarytool store-credent
 ./scripts/package.sh                       # writes dist/UTCBar-<version>.dmg and .sha256
 ```
 
-Instead of `NOTARY_PROFILE` you can set `ASC_KEY_ID`, `ASC_ISSUER_ID` and `ASC_P8_PATH` to use an App Store Connect API key. Without `CODESIGN_IDENTITY` the script signs ad-hoc and skips notarization. CI builds an image that way on every pull request.
+Instead of `NOTARY_PROFILE` you can set `ASC_KEY_ID`, `ASC_ISSUER_ID` and `ASC_P8_PATH` to use an App Store Connect API key. Without `CODESIGN_IDENTITY` the script signs ad-hoc and skips notarization. CI builds an image that way on every pull request. Set `REQUIRE_NOTARIZATION=1` to make the script fail instead of skipping notarization. The Release workflow sets it.
 
 ### Release
 
