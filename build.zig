@@ -1,0 +1,58 @@
+// SPDX-License-Identifier: Apache-2.0
+
+const std = @import("std");
+const builtin = @import("builtin");
+
+const minimum_macos: std.SemanticVersion = .{ .major = 13, .minor = 0, .patch = 0 };
+
+pub fn build(b: *std.Build) void {
+    // The app only runs on macOS. Off a Mac, cross-compile for Apple Silicon
+    // unless -Dtarget says otherwise. No macOS SDK is needed because AppKit is
+    // loaded at runtime (see src/objc.zig).
+    var query = b.standardTargetOptionsQueryOnly(.{
+        .default_target = if (builtin.os.tag == .macos)
+            .{}
+        else
+            .{ .cpu_arch = .aarch64, .os_tag = .macos },
+    });
+    // Zig defaults to the newest macOS it knows. Match LSMinimumSystemVersion
+    // in macos/Info.plist instead, unless -Dtarget names a version.
+    if (query.os_tag == .macos and query.os_version_min == null) {
+        query.os_version_min = .{ .semver = minimum_macos };
+    }
+    const target = b.resolveTargetQuery(query);
+    const optimize = b.standardOptimizeOption(.{ .preferred_optimize_mode = .ReleaseSmall });
+
+    if (target.result.os.tag != .macos) {
+        std.debug.panic("utcbar targets macOS only, got -Dtarget={s}", .{@tagName(target.result.os.tag)});
+    }
+
+    const exe = b.addExecutable(.{
+        .name = "utcbar",
+        .root_module = b.createModule(.{
+            .root_source_file = b.path("src/main.zig"),
+            .target = target,
+            .optimize = optimize,
+            .link_libc = true,
+        }),
+    });
+
+    // zig-out/UTCBar.app
+    const bundle = "UTCBar.app/Contents";
+    const install_exe = b.addInstallArtifact(exe, .{
+        .dest_dir = .{ .override = .{ .custom = bundle ++ "/MacOS" } },
+    });
+    const install_plist = b.addInstallFileWithDir(b.path("macos/Info.plist"), .{ .custom = bundle }, "Info.plist");
+    b.getInstallStep().dependOn(&install_exe.step);
+    b.getInstallStep().dependOn(&install_plist.step);
+
+    // Formatting logic is platform independent, so test it on the host.
+    const clock_tests = b.addTest(.{
+        .root_module = b.createModule(.{
+            .root_source_file = b.path("src/clock.zig"),
+            .target = b.graph.host,
+        }),
+    });
+    const test_step = b.step("test", "Run unit tests");
+    test_step.dependOn(&b.addRunArtifact(clock_tests).step);
+}

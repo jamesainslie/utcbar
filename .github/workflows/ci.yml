@@ -1,0 +1,50 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  linux:
+    name: Test and cross-compile
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: mlugg/setup-zig@d1434d08867e3ee9daa34448df10607b98908d29 # v2.2.1
+        with:
+          version: 0.17.1
+      - name: Check formatting
+        run: zig fmt --check build.zig src
+      - name: Lint shell scripts
+        run: shellcheck scripts/*.sh
+      - name: Unit tests
+        run: zig build test --summary all
+      - name: Cross-compile for Apple Silicon
+        run: zig build -Drelease -Dtarget=aarch64-macos --prefix zig-out/aarch64
+      - name: Cross-compile for Intel
+        run: zig build -Drelease -Dtarget=x86_64-macos --prefix zig-out/x86_64
+
+  macos:
+    name: Package disk image
+    runs-on: macos-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: mlugg/setup-zig@d1434d08867e3ee9daa34448df10607b98908d29 # v2.2.1
+        with:
+          version: 0.17.1
+      - name: Unit tests
+        run: zig build test --summary all
+      # Ad-hoc signed. Release images are signed and notarized locally.
+      - name: Build universal app and disk image
+        run: ./scripts/package.sh
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: UTCBar-dmg-unsigned
+          path: dist/
+          if-no-files-found: error
