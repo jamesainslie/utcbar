@@ -45,7 +45,7 @@ To uninstall, turn off **Start at Login**, quit UTCBar and move it from Applicat
 
 ## Build from source
 
-You need Zig 0.17.1. Xcode and the macOS SDK are not required.
+You need Zig 0.17.1. Xcode, the macOS SDK and Apple's command line tools are not required. Every step below runs on Linux too, except the `verify` checks, which use Apple's tools on a Mac.
 
 ```sh
 zig build test           # run the unit tests
@@ -55,42 +55,52 @@ open zig-out/UTCBar.app
 
 On a Mac the build targets that Mac's architecture at macOS 13. On Linux or Windows it cross-compiles for Apple Silicon. Add `-Dtarget=x86_64-macos` for an Intel build.
 
-### Package a release
+`build.zig.zon` holds the version. The build writes it into `Info.plist` from the template in `macos/Info.plist`. `CFBundleVersion` is derived from it as `major * 10000 + minor * 100 + patch`, so it grows with every release.
 
-`scripts/package.sh` runs on macOS. It builds both architectures and merges them into a universal binary with `lipo`. It then signs the app and wraps it in a disk image with an Applications shortcut. With a Developer ID it signs the app with the hardened runtime and also signs the disk image. With notary credentials as well, it notarizes the image and staples the ticket.
+### Package
 
 ```sh
-export CODESIGN_IDENTITY="Developer ID Application: Your Name (TEAMID)"
-export NOTARY_PROFILE=my-notary-profile   # from `xcrun notarytool store-credentials`
-./scripts/package.sh                       # writes dist/UTCBar-<version>.dmg and .sha256
+zig build package        # zig-out/dist/UTCBar-<version>.dmg and its .sha256
 ```
 
-Instead of `NOTARY_PROFILE` you can set `ASC_KEY_ID`, `ASC_ISSUER_ID` and `ASC_P8_PATH` to use an App Store Connect API key. Without `CODESIGN_IDENTITY` the script signs ad-hoc and skips notarization. CI builds an image that way on every pull request. Set `REQUIRE_NOTARIZATION=1` to make the script fail instead of skipping notarization. The Release workflow sets it.
+This builds the app for Apple Silicon and Intel and merges the two into a universal binary. It then lays out `UTCBar.app` and wraps it in a drag-to-install disk image with an Applications shortcut. The image is not signed. [macpack](https://github.com/yaklabco/macpack) does the merging and makes the disk image, and `build.zig.zon` pins it.
 
-### Release
+On a Mac, `zig build package verify-package` also mounts the image and checks it with `hdiutil`, `lipo` and `plutil`.
 
-The [Release workflow](.github/workflows/release.yml) publishes releases. To cut one:
+### Sign and notarize
 
-1. Set the new version in `macos/Info.plist` (`CFBundleShortVersionString`, and bump `CFBundleVersion`) and in `build.zig.zon`.
-2. Add a `## [x.y.z] - YYYY-MM-DD` section to `CHANGELOG.md`.
-3. Merge, then tag the merge commit and push the tag:
+```sh
+zig build release -Dtag=v0.3.0
+```
 
-   ```sh
-   git tag v0.2.0
-   git push origin v0.2.0
-   ```
+This does what `package` does and also signs and notarizes. It signs the app with your Developer ID and the hardened runtime, builds the disk image around the signed app and signs the image. It then submits the image to Apple's notary service and staples the ticket. [rcodesign](https://github.com/indygreg/apple-platform-rs) does the signing and notarizing. `build.zig.zon` pins rcodesign 0.29.0 for Linux and macOS, and the build fetches the copy for your machine on first use.
 
-The workflow checks that the tag matches both version fields and the changelog. It runs the tests, then builds, signs and notarizes the disk image. It publishes a GitHub release with the image, its SHA-256 file, and that version's changelog section as the notes. A tag with a suffix, such as `v0.2.0-rc.1`, publishes a prerelease.
+The step fails before signing anything unless the tag matches `.version` in `build.zig.zon` and `CHANGELOG.md` has a section for it. It also fails if any of these environment variables is missing, so it never produces an image that is unsigned or not notarized:
 
-The workflow signs with secrets stored in the repository's `release` environment, which only `v*` tags can use:
-
-| Secret | Contents |
+| Variable | Contents |
 | --- | --- |
 | `DEVELOPER_ID_P12_BASE64` | Base64 of a `.p12` export of the Developer ID Application certificate and its private key |
 | `DEVELOPER_ID_P12_PASSWORD` | Password of that `.p12` |
 | `NOTARY_API_KEY` | App Store Connect API key (`.p8` contents) with access to the notary service |
 | `NOTARY_API_KEY_ID` | ID of that key |
 | `NOTARY_ISSUER_ID` | Issuer ID of the App Store Connect team |
+
+The build writes the secrets for rcodesign into an owner-only temporary directory and removes it when each step finishes. Output goes to `zig-out/dist`, and that version's changelog section goes to `zig-out/release-notes.md`. On a Mac, `zig build verify-release` checks the signed image and the app inside it with `codesign`, `stapler` and `spctl`.
+
+### Release
+
+The [Release workflow](.github/workflows/release.yml) publishes releases. To cut one:
+
+1. Set the new version in `build.zig.zon`.
+2. Add a `## [x.y.z] - YYYY-MM-DD` section to `CHANGELOG.md`.
+3. Merge, then tag the merge commit and push the tag:
+
+   ```sh
+   git tag v0.3.0
+   git push origin v0.3.0
+   ```
+
+The workflow runs `zig build release` on Linux with the secrets above, which live in the repository's `release` environment. Only `v*` tags can use that environment. A Mac then runs `zig build verify-release` on the result. Only after that passes does the workflow publish a GitHub release, with the disk image, its SHA-256 file and that version's changelog section as the notes. A tag with a suffix, such as `v0.3.0-rc.1`, publishes a prerelease.
 
 ## How it works
 

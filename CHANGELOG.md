@@ -6,20 +6,26 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
-### Fixed
-
-- The release workflow fails instead of publishing a disk image that was not notarized. `scripts/package.sh` takes `REQUIRE_NOTARIZATION=1` for this.
-- A native `zig build` on a Mac now targets macOS 13, matching `LSMinimumSystemVersion`, instead of the build host's version.
-- Each timer and menu callback runs in its own autorelease pool, so per-tick objects are freed even when the app receives no events.
-- Copy ISO 8601 Timestamp no longer risks clearing the pasteboard without writing to it.
-- The signing script keeps the decoded certificate owner-only and deletes it even when import fails.
-
 ### Changed
 
+- Releases are built, signed and notarized on Linux by `zig build release`, then checked on a Mac with `codesign`, `stapler` and `spctl` before the workflow publishes them. [macpack](https://github.com/yaklabco/macpack) merges the universal binary and makes the disk image. [rcodesign](https://github.com/indygreg/apple-platform-rs) signs and notarizes. `build.zig.zon` pins both.
+- `zig build package` makes an unsigned universal disk image on any host. On a Mac, `zig build verify-package` mounts it and checks it.
+- `build.zig.zon` is the only place the version is set. The build writes it into `Info.plist` and derives `CFBundleVersion` from it.
 - Classes and constants used after launch are resolved once at startup. The tick reads the clock with `clock_gettime` and formats the title without a calendar conversion.
 - `Id`, `Sel` and `Class` are distinct types, and the formatters take fixed-size buffers sized for five-digit years.
 - `zig build -Dtarget=<non-macOS>` reports a build failure instead of panicking, and `zig build test` runs with any target.
 - CI checkouts no longer persist credentials, and superseded pull request runs are cancelled.
+
+### Removed
+
+- The shell scripts in `scripts/`. Their work moved into `build.zig` and a tested Zig tool, `tools/release.zig`.
+
+### Fixed
+
+- A release fails instead of publishing a disk image that was not signed and notarized. It also fails before signing anything if the tag, `build.zig.zon` and the changelog disagree.
+- A native `zig build` on a Mac now targets macOS 13, matching `LSMinimumSystemVersion`, instead of the build host's version.
+- Each timer and menu callback runs in its own autorelease pool, so per-tick objects are freed even when the app receives no events.
+- Copy ISO 8601 Timestamp no longer risks clearing the pasteboard without writing to it.
 
 ## [0.2.0] - 2026-12-02
 
